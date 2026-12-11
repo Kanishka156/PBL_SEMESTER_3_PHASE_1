@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Ambulance Route and Traffic Optimizer</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ============ LOGIN SCREEN ============ -->
+<div id="login">
+  <div class="login-card">
+    <div class="login-icon">🚑</div>
+    <h1>Smart Ambulance</h1>
+    <p class="login-sub">Route and Traffic Optimizer</p>
+
+    <div id="nameRow" style="display:none">
+      <label>Your name</label>
+      <input id="nameIn" type="text" placeholder="e.g. Kanishka" autocomplete="off">
+    </div>
+    <label>Email</label>
+    <input id="user" type="email" placeholder="you@example.com" autocomplete="off">
+    <label>Password</label>
+    <input id="pass" type="password" placeholder="at least 6 characters">
+
+    <button id="loginBtn" class="btn primary wide" style="margin-top:18px">Log in</button>
+    <p id="loginMsg"></p>
+    
+    <p class="hint"><span id="modeText">New here?</span> <a href="#" id="modeLink">Create an account</a></p>
+  </div>
+</div>
+
+<!-- ============ MAIN APP ============ -->
+<div id="app">
+  <header>
+    <div class="brand">
+      <span class="logo">🚑</span>
+      <div>
+        <div class="title">Smart Ambulance Route and Traffic Optimizer</div>
+        <div class="subtitle">Team SHE CODES C · PBL Project</div>
+      </div>
+    </div>
+    <div class="user">
+      <span id="who"></span>
+      <button id="logoutBtn" class="btn ghost small">Log out</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- LEFT: map and route details -->
+    <section>
+      <div class="card">
+        <div class="card-title">City map
+          <span class="tip">Click a junction to set the emergency · click a road to change its traffic</span>
+        </div>
+        <svg id="map" viewBox="0 0 1000 600"></svg>
+        <div class="legend">
+          <span><i class="sw" style="background:#2ea043"></i>clear</span>
+          <span><i class="sw" style="background:#f0a01e"></i>moderate</span>
+          <span><i class="sw" style="background:#d23232"></i>heavy</span>
+          <span><i class="sw" style="background:#777"></i>closed</span>
+          <span><i class="sw" style="background:gold;height:10px"></i>best route</span>
+          <span><i class="sw" style="background:#8a5cf6"></i>alternate route</span>
+          <span><i class="dotc" style="background:#c8203a"></i>hospital</span>
+          <span><i class="dotc" style="background:#2a62d9"></i>junction</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Route details</div>
+        <div id="info"></div>
+      </div>
+    </section>
+
+    <!-- RIGHT: controls, ambulances, history -->
+    <aside>
+      <div class="card">
+        <div class="card-title">Controls</div>
+
+        <div class="group">
+          <div class="group-title">1 · Route mode</div>
+          <button id="modeBtn" class="btn primary wide">Mode: Fastest (uses traffic)</button>
+        </div>
+
+        <div class="group">
+          <div class="group-title">2 · Traffic on the selected road</div>
+          <div class="row3">
+            <button data-t="0" class="btn green">Clear</button>
+            <button data-t="1" class="btn orange">Moderate</button>
+            <button data-t="2" class="btn red">Heavy</button>
+          </div>
+          <button id="closeBtn" class="btn dark wide">Close / open road</button>
+          <div id="roadInfo" class="note"></div>
+        </div>
+
+        <div class="group">
+          <div class="group-title">3 · Report an emergency</div>
+          <div class="row2">
+            <select id="prioSel">
+              <option value="0">Critical</option>
+              <option value="1">High</option>
+              <option value="2" selected>Normal</option>
+            </select>
+            <button id="reportBtn" class="btn primary">Report at selected junction</button>
+          </div>
+          <button id="randomBtn" class="btn ghost wide">Random emergency</button>
+        </div>
+
+        <button id="resetBtn" class="btn danger wide">Reset everything</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Ambulances</div>
+        <div id="status"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Dispatch history</div>
+        <div id="tripLog"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Login activity</div>
+        <div id="loginLog"></div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<script src="graph.js"></script>
+<script src="algorithms.js"></script>
+<script src="ui.js"></script>
+<script src="dispatch.js"></script>
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/12.17.1/firebase-app.js";
+  import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, signOut, onAuthStateChanged }
+    from "https://www.gstatic.com/firebasejs/12.17.1/firebase-auth.js";
+  import { getFirestore, collection, addDoc, query, orderBy, limit, getDocs, serverTimestamp }
+    from "https://www.gstatic.com/firebasejs/12.17.1/firebase-firestore.js";
+
+  const firebaseConfig = {
+  apiKey: "AIzaSyD6H73ZHHsh5f_ox-tsSpCSBNd6qWQrFb4",
+  authDomain: "smart-ambulance-pbl.firebaseapp.com",
+  projectId: "smart-ambulance-pbl",
+  storageBucket: "smart-ambulance-pbl.firebasestorage.app",
+  messagingSenderId: "662916678417",
+  appId: "1:662916678417:web:28f84191058ba05a2702b0"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+
+  const loginBox = document.getElementById("login");
+  const appBox = document.getElementById("app");
+  let signUpMode = false;
+
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  // turns Firebase error codes into readable messages
+  function friendly(code) {
+    const m = {
+      "auth/invalid-credential": "Wrong email or password.",
+      "auth/invalid-email": "That email address is not valid.",
+      "auth/email-already-in-use": "An account with this email already exists. Please log in.",
+      "auth/weak-password": "The password must be at least 6 characters.",
+      "auth/missing-password": "Please enter a password.",
+      "auth/network-request-failed": "No internet connection.",
+      "auth/operation-not-allowed": "Email/password sign-in is not enabled in Firebase.",
+      "auth/operation-not-supported-in-this-environment": "Open the site over http (GitHub Pages or localhost), not as a file.",
+      "auth/unauthorized-domain": "This website address is not authorised in Firebase.",
+      "auth/too-many-requests": "Too many attempts. Please wait a minute and try again."
+    };
+    return m[code] || ("Error: " + code);
+  }
+
+  // switches the card between "Log in" and "Create an account"
+  function setMode(signUp) {
+    signUpMode = signUp;
+    document.getElementById("nameRow").style.display = signUp ? "block" : "none";
+    document.getElementById("loginBtn").textContent = signUp ? "Create account" : "Log in";
+    document.getElementById("modeText").textContent = signUp ? "Already have an account?" : "New here?";
+    document.getElementById("modeLink").textContent = signUp ? "Log in" : "Create an account";
+    document.getElementById("loginMsg").textContent = "";
+  }
+
+  function showUser(user) {
+    document.getElementById("who").textContent = "👤 " + (user.displayName || user.email);
+  }
+
+ // records one action in the Firestore collection "activity" (name only, no email)
+  async function logActivity(text) {
+    const user = auth.currentUser;
+    if (!user) return;
+    try {
+      await addDoc(collection(db, "activity"), {
+        uid: user.uid, name: user.displayName || "Guest user", text: text, time: serverTimestamp()
+      });
+      loadActivity();
+    } catch (e) {
+      console.error("Could not record the activity:", e);
+    }
+  }
+  window.logActivity = logActivity;
+  async function submit() {
+    const email = document.getElementById("user").value.trim();
+    const pass = document.getElementById("pass").value;
+    const name = document.getElementById("nameIn").value.trim();
+    const msg = document.getElementById("loginMsg");
+
+    if (signUpMode && name === "") { msg.textContent = "Please enter your name."; return; }
+    msg.textContent = signUpMode ? "Creating your account..." : "Signing in...";
+    try {
+      if (signUpMode) {
+        const cred = await createUserWithEmailAndPassword(auth, email, pass);
+        await updateProfile(cred.user, { displayName: name });
+        showUser(auth.currentUser);
+        await logActivity("created an account");
+      } else {
+        await signInWithEmailAndPassword(auth, email, pass);
+        await logActivity("logged in");
+      }
+      msg.textContent = "";
+      await loadActivity();
+    } catch (e) {
+      msg.textContent = friendly(e.code);
+      console.error(e);
+    }
+  }
+
+  async function loadActivity() {
+    const box = document.getElementById("loginLog");
+    try {
+      const q = query(collection(db, "activity"), orderBy("time", "desc"), limit(10));
+      const snap = await getDocs(q);
+      let html = "";
+      snap.forEach(d => {
+        const r = d.data();
+        const when = r.time ? r.time.toDate().toLocaleString() : "just now";
+        html += "<b>" + esc(r.name) + "</b> " + esc(r.text) +
+                "<br><span style='color:#778;font-size:13px'>" + esc(when) + "</span><br>";
+      });
+      box.innerHTML = html || "No activity yet.";
+    } catch (e) {
+      box.textContent = "Could not load the activity.";
+      console.error(e);
+    }
+  }
+
+  // ---- trips: save when finished, load after login (needs the dispatch.js changes from before) ----
+  window.saveTrip = async (trip) => {
+    try {
+      await addDoc(collection(db, "trips"), {
+        ...trip, createdAt: serverTimestamp(),
+        by: auth.currentUser ? (auth.currentUser.displayName || auth.currentUser.email) : null
+      });
+    } catch (e) {
+      console.error("Could not save the trip:", e);
+    }
+  };
+
+  async function loadTrips() {
+    try {
+      const q = query(collection(db, "trips"), orderBy("createdAt", "desc"), limit(20));
+      const snap = await getDocs(q);
+      const rows = [];
+      snap.forEach(d => rows.push(d.data()));
+      rows.reverse();
+      if (typeof showSavedTrips === "function") showSavedTrips(rows);
+    } catch (e) {
+      console.error("Could not load the trips:", e);
+    }
+  }
+
+  document.getElementById("loginBtn").addEventListener("click", submit);
+  document.getElementById("pass").addEventListener("keydown", e => { if (e.key === "Enter") submit(); });
+  document.getElementById("modeLink").addEventListener("click", e => { e.preventDefault(); setMode(!signUpMode); });
+  document.getElementById("logoutBtn").addEventListener("click", async () => {
+    await logActivity("logged out");
+    signOut(auth);
+  });
+
+  // shows the dashboard when signed in, the login card when signed out
+  onAuthStateChanged(auth, async (user) => {
+    if (user) {
+      showUser(user);
+      loginBox.style.display = "none";
+      appBox.style.display = "block";
+      await loadTrips();
+      await loadActivity();
+    } else {
+      appBox.style.display = "none";
+      loginBox.style.display = "flex";
+      document.getElementById("pass").value = "";
+    }
+  });
+</script>
+</body>
+</html>
